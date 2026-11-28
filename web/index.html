@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Basalt demo: Go LSM key-value database running in your browser</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#0f1216;color:#e6e9ee;font:15px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:1.5rem;margin:0 0 4px}a{color:#7cc4ff}
+.sub{color:#9aa4b2;margin:0 0 14px}
+.note{background:#1a2028;border:1px solid #2a3340;border-radius:8px;padding:10px 12px;margin:12px 0;font-size:.9rem;color:#c3cad5}
+#term{background:#0a0c0f;border:1px solid #2a3340;border-radius:8px;height:360px;overflow:auto;padding:10px;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.c{color:#7cc4ff}.e{color:#ff8a80}.m{color:#7d8896}
+form{display:flex;gap:8px;margin-top:8px}
+input{flex:1;min-width:0;background:#0a0c0f;color:#e6e9ee;border:1px solid #2a3340;border-radius:6px;padding:10px;font:14px ui-monospace,Menlo,Consolas,monospace}
+button{background:#243447;color:#e6e9ee;border:1px solid #35506b;border-radius:6px;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover{background:#2d4258}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+.row button{font-size:.82rem;padding:6px 9px}
+h2{font-size:1rem;margin:18px 0 4px}ul{margin:4px 0;padding-left:20px}
+</style></head><body><main>
+<h1>Basalt</h1>
+<p class="sub">An embedded LSM-tree key-value database written in Go. The real engine code, compiled to WebAssembly, is running in this page. <a href="https://github.com/Abhisheksinghh23/basalt">Source on GitHub</a></p>
+<div class="note"><b>What this is:</b> the real Basalt engine (WAL, memtable, SSTables, bloom filters, manifest, compaction, optimistic transactions; only the OS file lock is swapped for a browser stub) running against an <b>in-memory filesystem</b> inside your browser tab. Data is lost when you close or reload the tab. Nothing is sent to a server. The memtable is set to 4 KB here so flushes and compaction are easy to trigger.</div>
+<div id="term" aria-live="polite"></div>
+<form id="f"><input id="in" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="type a command, e.g. SET name basalt" disabled><button>Run</button></form>
+<div class="row" id="ex"></div>
+<h2>Commands</h2>
+<p class="m" style="color:#9aa4b2;margin:0">SET key value · GET key · DEL key · SCAN lo hi [limit] · BEGIN / COMMIT / ROLLBACK · STATS · FLUSH · COMPACT · FILES · REOPEN · FILL n (demo helper: writes n keys)</p>
+<h2>Limits, stated plainly</h2>
+<ul>
+<li>Transactions are optimistic: commit validates the keys that were read (including absent keys). Reads are not a snapshot, blind writes are last-writer-wins, and scans are not available inside a transaction (no range or phantom protection).</li>
+<li>Crash testing in the repo covers process crashes (SIGKILL, directory cut points, torn WAL) on Linux, not power loss. <code>REOPEN</code> here closes and reopens the database from its files; it does not simulate a crash.</li>
+<li>In the browser build the single-opener file lock is a plain file, and there is no real disk. This page makes no performance claims.</li>
+<li>Keys cannot contain spaces. The value is the rest of the line.</li>
+</ul>
+</main>
+<script src="fs.js"></script><script src="wasm_exec.js"></script>
+<script>
+const term=document.getElementById('term'),inp=document.getElementById('in');
+function out(t,cls){const d=document.createElement('div');if(cls)d.className=cls;d.textContent=t;term.appendChild(d);term.scrollTop=term.scrollHeight}
+globalThis.basaltLog=t=>out(t,'m');
+const hist=[];let hi=0;
+function run(line){
+  if(!line.trim())return;out('> '+line,'c');hist.push(line);hi=hist.length;
+  const m=line.trim().match(/^FILL\s+(\d+)$/i);
+  if(m){const n=Math.min(+m[1],2000);for(let i=0;i<n;i++)basaltExec('SET demo'+String(i).padStart(4,'0')+' '+'x'.repeat(60));out('OK wrote '+n+' keys (demo0000...). Try STATS, FILES, FLUSH, COMPACT.');return}
+  const r=basaltExec(line);if(r!=='')out(r,/^(ERR|CONFLICT)/.test(r)?'e':'');
+}
+document.getElementById('f').onsubmit=e=>{e.preventDefault();run(inp.value);inp.value=''};
+inp.onkeydown=e=>{if(e.key==='ArrowUp'&&hi>0){hi--;inp.value=hist[hi];e.preventDefault()}else if(e.key==='ArrowDown'){hi=Math.min(hi+1,hist.length);inp.value=hist[hi]||''}};
+const ex=[['Set + get','SET name basalt'],['','GET name'],['Scan','SCAN a z'],['Transaction','BEGIN'],['','COMMIT'],['Fill 300 keys','FILL 300'],['Stats','STATS'],['Files','FILES'],['Flush','FLUSH'],['Compact','COMPACT'],['Reopen','REOPEN']];
+const exd=document.getElementById('ex');
+ex.forEach(([l,c])=>{const b=document.createElement('button');b.textContent=l||c;b.onclick=()=>{run(c);inp.focus()};exd.appendChild(b)});
+(async()=>{
+  out('Loading Basalt (Go, WebAssembly, ~3.4 MB)...','m');
+  const go=new Go();
+  try{
+    const r=await WebAssembly.instantiateStreaming(fetch('basalt.wasm'),go.importObject).catch(async()=>WebAssembly.instantiate(await (await fetch('basalt.wasm')).arrayBuffer(),go.importObject));
+    go.run(r.instance);
+    out('Engine ready. Opened an empty database at /data (in memory).','m');
+    inp.disabled=false;inp.focus();
+  }catch(e){out('Failed to load: '+e,'e')}
+})();
+</script></body></html>
