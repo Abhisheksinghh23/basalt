@@ -1,5 +1,7 @@
 # Basalt
 
+**Live browser demo:** https://abhisheksinghh23.github.io/basalt/ . The real engine compiled to WebAssembly, running on an in-memory filesystem in your browser tab (data is lost on reload). Built from `cmd/basalt-wasm` and `web/` by the Pages workflow.
+
 A small embedded key-value database in Go, written from scratch with the standard library only (no dependencies). It is a learning-grade LSM-tree engine built to be well tested, not to compete with RocksDB.
 
 ## What it does
